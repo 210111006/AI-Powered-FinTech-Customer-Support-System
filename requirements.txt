@@ -1,0 +1,17 @@
+streamlit
+groq
+python-dotenv
+langchain-text-splitters
+pypdf
+python-docx
+pymupdf
+rapidocr-onnxruntime
+sentence-transformers
+faiss-cpu
+rank_bm25
+numpy
+fastapi
+uvicorn
+python-multipart
+opencv-python-headless
+streamlit-mic-recorder
