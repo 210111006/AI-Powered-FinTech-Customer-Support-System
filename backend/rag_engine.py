@@ -19,22 +19,25 @@ class EnterpriseRAGEngine:
         self.embed_model = SentenceTransformer("all-MiniLM-L6-v2")
         self.reranker = CrossEncoder("cross-encoder/ms-marco-MiniLM-L-6-v2")
         self.ocr_engine = RapidOCR()
-        self.client = Groq(api_key=os.getenv("GROQ_API_KEY"))
+        api_key = os.getenv("GROQ_API_KEY")
+        if not api_key:
+            try:
+                import streamlit as st
+                api_key = st.secrets.get("GROQ_API_KEY")
+            except Exception:
+                pass
+        self.client = Groq(api_key=api_key)
         self.chunks, self.index, self.bm25 = [], None, None
         self._load_or_init_store()
         self.sync_data_directory()
 
     def _chat_completion(self, messages, temperature=0.1):
-        for model_name in ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"]:
+        for model_name in ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "openai/gpt-oss-120b"]:
             try:
-                return self.client.chat.completions.create(
-                    model=model_name,
-                    messages=messages,
-                    temperature=temperature,
-                )
+                return self.client.chat.completions.create(model=model_name, messages=messages, temperature=temperature)
             except Exception:
                 continue
-        raise RuntimeError("Rate limit reached temporarily. Please wait 10 seconds and try again.")
+        return None
 
     def _load_or_init_store(self):
         if os.path.exists(self.index_path) and os.path.exists(self.meta_path):
@@ -103,7 +106,6 @@ class EnterpriseRAGEngine:
             if txt:
                 out.append({"text": f"Document Name: {filename}\n{txt}", "page": 1})
         return out
-
     def ingest_document(self, file_path, filename):
         pages = self._extract_pages(file_path, filename)
         splitter = RecursiveCharacterTextSplitter(chunk_size=1200, chunk_overlap=200)
@@ -135,15 +137,11 @@ class EnterpriseRAGEngine:
         return [{**c, "confidence": round(float(1 / (1 + np.exp(-s))) * 100, 1)} for c, s in ranked[:top_k]]
 
     def _decompose_query(self, query):
-        try:
-            res = self._chat_completion(
-                [{"role": "user", "content": f"Break this FinTech support question into 1-3 simple search queries, one per line:\n{query}"}],
-                temperature=0.0,
-            )
-            lines = [l.strip("-•1234567890. ") for l in res.choices[0].message.content.strip().splitlines() if l.strip()]
-            return lines[:3] if lines else [query]
-        except Exception:
+        res = self._chat_completion([{"role": "user", "content": f"Break this FinTech support question into 1-3 simple search queries, one per line:\n{query}"}], temperature=0.0)
+        if not res:
             return [query]
+        lines = [l.strip("-•1234567890. ") for l in res.choices[0].message.content.strip().splitlines() if l.strip()]
+        return lines[:3] if lines else [query]
 
     def ask(self, query, chat_history=None):
         if not self.chunks:
@@ -168,10 +166,9 @@ class EnterpriseRAGEngine:
             "2. GENERAL FINTECH & BANKING CONCEPTS: If the user greets you or asks a general educational concept (e.g., 'What is FinTech?', 'What is CIBIL?', 'What is GST on loans?', 'What is TDS?', 'What is KYC?'), provide a clear, accurate explanation of the financial concept, and briefly mention how it relates to FinBase support. Do NOT attach USED_SOURCES for general definitions.\n"
             "3. UNSUPPORTED COMPANY SERVICES / MISSING POLICY DATA: If the user asks about a specific FinBase product, rate, or service that is NOT present in the context (e.g., home loans in London, unsupported schemes), reply strictly with: 'I could not find this information in the provided FinBase knowledge base.'"
         )
-        res = self._chat_completion(
-            [{"role": "system", "content": sys_p}, {"role": "user", "content": f"{hist}\n\nContext:\n{ctx}\n\nQuestion: {query}"}],
-            temperature=0.1,
-        )
+        res = self._chat_completion([{"role": "system", "content": sys_p}, {"role": "user", "content": f"{hist}\n\nContext:\n{ctx}\n\nQuestion: {query}"}], temperature=0.1)
+        if not res:
+            return "Our support desk is experiencing high traffic right now. Please wait 10 seconds and ask again.", [], 0.0
         raw = res.choices[0].message.content.strip()
         if "I could not find this information" in raw:
             return "I could not find this information in the provided FinBase knowledge base.", [], max_conf
