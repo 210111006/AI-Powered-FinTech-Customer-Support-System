@@ -191,7 +191,7 @@ class EnterpriseRAGEngine:
             return False
         self.chunks = [c for c in self.chunks if c["source"] != filename]
         self.index = faiss.IndexFlatL2(384)
-                if self.chunks:
+        if self.chunks:
             self.index.add(np.array(self.embed_model.encode([c["text"] for c in self.chunks])).astype("float32"))
         self._rebuild_bm25()
         self._save_store()
